@@ -97,6 +97,8 @@ def normalize_message(payload_dict, request_id, latency_ms, wire_bytes):
         "response_id": payload_dict.get("id"),
         "response_model": payload_dict.get("model"),
         "stop_reason": payload_dict.get("stop_reason"),
+        # 2026-12-20: the API says WHY a call stopped (refusals: {"category": "cyber"}).
+        "stop_details": payload_dict.get("stop_details"),
         "usage": payload_dict.get("usage"),
         "text": text,
         "text_sha256": sha256_hex(text.encode("utf-8")),
@@ -324,6 +326,7 @@ class BedrockPlane:
             usage = {}
             text_parts = []
             stop_reason = None
+            stop_details = None
             for event in resp["body"]:
                 chunk = json.loads(event["chunk"]["bytes"])
                 ctype = chunk.get("type")
@@ -337,6 +340,8 @@ class BedrockPlane:
                 elif ctype == "message_delta":
                     if (chunk.get("delta") or {}).get("stop_reason"):
                         stop_reason = chunk["delta"]["stop_reason"]
+                    if (chunk.get("delta") or {}).get("stop_details"):
+                        stop_details = chunk["delta"]["stop_details"]
                     for key, value in (chunk.get("usage") or {}).items():
                         usage[key] = value
             latency_ms = int((time.monotonic() - start) * 1000)
@@ -344,6 +349,7 @@ class BedrockPlane:
                 "id": message.get("id"),
                 "model": message.get("model"),
                 "stop_reason": stop_reason,
+                "stop_details": stop_details,
                 "usage": usage,
                 "content": [{"type": "text", "text": "".join(text_parts)}],
             }

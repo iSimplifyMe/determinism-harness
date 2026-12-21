@@ -52,6 +52,8 @@ def evaluate_canary(records, baselines):
     # failure: the call succeeded and the model (or the door's safety layer)
     # stopped it. Keyed by (cell, stop_reason) so the alarm names the cell.
     abnormal_stops = Counter()
+    # (cell, stop_details.category) for refusals; a refusal without one counts as "none".
+    refusal_categories = Counter()
     for record in records:
         if not record.get("ok"):
             transport_failures += 1
@@ -60,6 +62,11 @@ def evaluate_canary(records, baselines):
             abnormal_stops[
                 (record.get("cell"), record.get("stop_reason"))
             ] += 1
+            if record.get("stop_reason") == "refusal":
+                refusal_categories[(
+                    record.get("cell"),
+                    (record.get("stop_details") or {}).get("category") or "none",
+                )] += 1
             continue
         grouped[record["cell"]].append(record)
         if record.get("response_model"):
@@ -75,13 +82,22 @@ def evaluate_canary(records, baselines):
         abnormal_stops.items(), key=lambda item: (str(item[0][0]), str(item[0][1]))
     ):
         check = "refusal" if reason == "refusal" else "abnormal_stop"
-        red.append({
-            "check": f"{check}:{cell}",
-            "detail": (
-                f"{count} of {calls_per_cell[cell]} calls returned "
-                f"stop_reason={reason}"
-            ),
-        })
+        detail = (
+            f"{count} of {calls_per_cell[cell]} calls returned "
+            f"stop_reason={reason}"
+        )
+        if reason == "refusal":
+            # 2026-12-20: ~/scripts/slack-watch.py rule canary-refusal-known reads this
+            # bracket. Only "[category: cyber=N]" is the known false positive; any other
+            # category, a mix, or "none" falls through to canary-bad and pages.
+            cats = sorted(
+                (category, n) for (c, category), n in refusal_categories.items()
+                if c == cell
+            )
+            detail += " [category: " + ", ".join(
+                f"{category}={n}" for category, n in cats
+            ) + "]"
+        red.append({"check": f"{check}:{cell}", "detail": detail})
     refusals = sum(
         count for (_, reason), count in abnormal_stops.items()
         if reason == "refusal"

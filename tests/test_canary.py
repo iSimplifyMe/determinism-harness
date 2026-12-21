@@ -264,6 +264,7 @@ class TestEvaluateCanary(unittest.TestCase):
             refused = _canary_record("opus-5", "structured_json", "bedrock",
                                      "adaptive", text)
             refused["stop_reason"] = "refusal"
+            refused["stop_details"] = {"type": "refusal", "category": "cyber"}
             records.append(refused)
         cell = records[-1]["cell"]
         result = evaluate_canary(records, self.baselines)
@@ -271,13 +272,28 @@ class TestEvaluateCanary(unittest.TestCase):
         self.assertEqual(
             result["red"],
             [{"check": f"refusal:{cell}",
-              "detail": "2 of 12 calls returned stop_reason=refusal"}],
+              "detail": "2 of 12 calls returned stop_reason=refusal [category: cyber=2]"}],
         )
         self.assertEqual(result["totals"]["transport_failures"], 0)
         self.assertEqual(result["totals"]["refusals"], 2)
         self.assertEqual(result["totals"]["abnormal_stops"], 0)
         # The refused calls stay out of the cell's content checks.
         self.assertEqual(result["cells"][cell]["n"], 10)
+
+    def test_refusal_categories_are_counted_and_a_missing_one_is_none(self):
+        records = self._green_run()
+        for details in ({"category": "cyber"}, None, {"category": "bio"}):
+            refused = _canary_record("opus-5", "structured_json", "bedrock",
+                                     "adaptive", "")
+            refused["stop_reason"] = "refusal"
+            if details is not None:
+                refused["stop_details"] = details
+            records.append(refused)
+        result = evaluate_canary(records, self.baselines)
+        self.assertEqual(
+            result["red"][0]["detail"],
+            "3 of 13 calls returned stop_reason=refusal [category: bio=1, cyber=1, none=1]",
+        )
 
     def test_other_abnormal_stop_is_red_with_its_reason(self):
         records = self._green_run()

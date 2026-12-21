@@ -1049,6 +1049,7 @@ class Engine:
                     "response_id": payload.get("id"),
                     "response_model": payload.get("model"),
                     "stop_reason": payload.get("stop_reason"),
+                    "stop_details": payload.get("stop_details"),
                     "usage": payload.get("usage"),
                     "text": text,
                     "text_sha256": sha256_hex(text.encode("utf-8")),
