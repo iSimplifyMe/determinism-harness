@@ -5,7 +5,10 @@ section 4), plus the study-3 local plane (PREREGISTRATION-v3):
 
 - bedrock       boto3 bedrock-runtime InvokeModel — the study-1 path,
                 pinned to the `us.` inference profile in study 2. The
-                canonical body bytes are sent as-is; hashed == sent.
+                canonical body bytes are sent as-is; hashed == sent. A
+                model configured with a Bedrock project is invoked with
+                a signed project header (2026-12-22, see
+                BEDROCK_PROJECT_HEADER); no other request changes.
 - p_aws         Claude Platform on AWS via AnthropicAWS. SigV4; requires an
                 AWS region and ANTHROPIC_AWS_WORKSPACE_ID (constructor arg
                 or environment). Bare model IDs.
@@ -30,6 +33,7 @@ lifts the SDK's non-streaming large-max_tokens guard.
 
 This module is a runner-only dependency; the analysis pipeline stays stdlib.
 """
+import os
 import threading
 import time
 
@@ -79,6 +83,70 @@ class _WireCapture:
         content = getattr(self._local, "content", None)
         self._local.content = None
         return content
+
+
+# --- Bedrock project header (2026-12-22) ----------------------------------
+# A model can be configured to be invoked inside a Bedrock project. The
+# project id travels as an HTTP header, never in the body, so the body
+# bytes and both request hashes are what they would be without it. It is
+# added in a botocore before-sign handler so SigV4 covers it, and only on
+# the two InvokeModel operations. Which model needs it, and the NAME of the
+# environment variable holding the project id, come from the model table
+# (`bedrock_project_env`); the id itself never appears in this repository
+# or in a record.
+BEDROCK_PROJECT_HEADER = "X-Amzn-Bedrock-ProjectIdentifier"
+BEDROCK_PROJECT_EVENTS = (
+    "before-sign.bedrock-runtime.InvokeModel",
+    "before-sign.bedrock-runtime.InvokeModelWithResponseStream",
+)
+BEDROCK_PROJECT_REDACTED = "<bedrock-project>"
+
+# The project scope of the Bedrock call in flight on this thread, if any.
+# Thread-local for the same reason as _WireCapture: botocore emits
+# before-sign synchronously in the calling thread.
+_BEDROCK_PROJECT = threading.local()
+
+
+class _BedrockProjectScope:
+    """Binds a project id to the one Bedrock call made inside the `with`
+    block on this thread. `sent` turns True when the before-sign handler
+    has actually put the header on a request."""
+
+    def __init__(self, project):
+        self.project = project
+        self.sent = False
+
+    def __enter__(self):
+        _BEDROCK_PROJECT.scope = self
+        return self
+
+    def __exit__(self, *exc_info):
+        _BEDROCK_PROJECT.scope = None
+        return False
+
+    def redact(self, text):
+        """`text` without the project id, for anything bound for a record:
+        a service error can quote the identifier back, and run files are
+        committed. An ARN-shaped id is removed whole and by its last
+        segment."""
+        if not self.project or not text:
+            return text
+        text = text.replace(self.project, BEDROCK_PROJECT_REDACTED)
+        tail = self.project.replace(":", "/").rsplit("/", 1)[-1]
+        if tail != self.project and len(tail) >= 6:
+            text = text.replace(tail, BEDROCK_PROJECT_REDACTED)
+        return text
+
+
+def _add_bedrock_project_header(request, **kwargs):
+    """botocore before-sign handler. Adds the project header when the call
+    in flight on this thread was given a project, and touches nothing
+    otherwise: a request for a model without the setting is signed and sent
+    exactly as it would be if this handler were not registered."""
+    scope = getattr(_BEDROCK_PROJECT, "scope", None)
+    if scope is not None and scope.project:
+        request.headers[BEDROCK_PROJECT_HEADER] = scope.project
+        scope.sent = True
 
 
 def normalize_message(payload_dict, request_id, latency_ms, wire_bytes):
@@ -237,26 +305,70 @@ class BedrockPlane:
 
     name = "bedrock"
 
-    def __init__(self, region=REGION):
-        import boto3
-        from botocore.config import Config
+    def __init__(self, region=REGION, client=None):
+        if client is None:
+            import boto3
+            from botocore.config import Config
 
-        self.client = boto3.client(
-            "bedrock-runtime",
-            region_name=region,
-            config=Config(
-                read_timeout=600, connect_timeout=10, retries={"max_attempts": 0}
-            ),
-        )
+            client = boto3.client(
+                "bedrock-runtime",
+                region_name=region,
+                config=Config(
+                    read_timeout=600, connect_timeout=10,
+                    retries={"max_attempts": 0},
+                ),
+            )
+        self.client = client
+        for event in BEDROCK_PROJECT_EVENTS:
+            self.client.meta.events.register(
+                event, _add_bedrock_project_header
+            )
+        # invoke() refuses a project call unless this is set: a client that
+        # never got the handler must not send that call without the header.
+        self._project_header_ready = True
 
     @staticmethod
-    def _client_error_record(err, body_bytes):
+    def _project_from_env(project_env):
+        """The project id for a call, or "" when the variable is unset,
+        empty or blank."""
+        return (os.environ.get(project_env) or "").strip()
+
+    def _project_refusal(self, model_id, project_env):
+        """Why a call that needs a project header cannot be sent, as an
+        error record, or None when it can. The record names the variable,
+        never a value; the call is not sent and not retried."""
+        if not self._project_from_env(project_env):
+            code = "MissingBedrockProject"
+            message = (
+                f"environment variable {project_env} is unset or empty; "
+                f"{model_id} is configured to be invoked with a Bedrock "
+                f"project header, so the call was not sent"
+            )
+        elif not getattr(self, "_project_header_ready", False):
+            code = "BedrockProjectHeaderUnavailable"
+            message = (
+                f"no before-sign handler is registered on this client; "
+                f"{model_id} needs a project header ({project_env}), so "
+                f"the call was not sent"
+            )
+        else:
+            return None
+        record = _error_record(code, message, None, None, None)
+        record["retryable"] = False
+        record["bedrock_project_header"] = False
+        return record
+
+    @staticmethod
+    def _client_error_record(err, body_bytes, scope=None):
         error = err.response.get("Error", {})
         meta = err.response.get("ResponseMetadata", {})
         code = error.get("Code", "ClientError")
+        message = str(err)
+        if scope is not None:
+            message = scope.redact(message)
         record = _error_record(
             code,
-            str(err),
+            message,
             meta.get("HTTPStatusCode"),
             meta.get("RequestId"),
             body_bytes,
@@ -264,7 +376,20 @@ class BedrockPlane:
         record["retryable"] = record["retryable"] or code in BEDROCK_RETRYABLE_CODES
         return record
 
-    def invoke(self, model_id, body_bytes, stream=False):
+    def invoke(self, model_id, body_bytes, stream=False, project_env=None):
+        """One InvokeModel call. `project_env` names the environment
+        variable holding the Bedrock project id for a model configured
+        with one; None (every study model) sends the request exactly as
+        before. Every record says whether the header was sent
+        (`bedrock_project_header`), never which project."""
+        project = None
+        if project_env:
+            refusal = self._project_refusal(model_id, project_env)
+            if refusal is not None:
+                return refusal
+            project = self._project_from_env(project_env)
+        scope = _BedrockProjectScope(project)
+
         import json
 
         from botocore.exceptions import (
@@ -275,31 +400,38 @@ class BedrockPlane:
         )
 
         if stream:
-            return self._invoke_stream(model_id, body_bytes)
+            record = self._invoke_stream(model_id, body_bytes, scope)
+            record["bedrock_project_header"] = scope.sent
+            return record
         start = time.monotonic()
         try:
-            resp = self.client.invoke_model(
-                modelId=model_id,
-                body=body_bytes,
-                contentType="application/json",
-                accept="application/json",
-            )
+            with scope:
+                resp = self.client.invoke_model(
+                    modelId=model_id,
+                    body=body_bytes,
+                    contentType="application/json",
+                    accept="application/json",
+                )
             latency_ms = int((time.monotonic() - start) * 1000)
             payload = json.loads(resp["body"].read())
             request_id = resp.get("ResponseMetadata", {}).get("RequestId")
             record = normalize_message(payload, request_id, latency_ms, body_bytes)
             record["delivered_streaming"] = False
-            return record
         except ClientError as err:
-            return self._client_error_record(err, body_bytes)
+            record = self._client_error_record(err, body_bytes, scope)
         except (
             EndpointConnectionError,
             ReadTimeoutError,
             ConnectionClosedError,
         ) as err:
-            return _error_record(type(err).__name__, str(err), None, None, body_bytes)
+            record = _error_record(
+                type(err).__name__, scope.redact(str(err)), None, None,
+                body_bytes,
+            )
+        record["bedrock_project_header"] = scope.sent
+        return record
 
-    def _invoke_stream(self, model_id, body_bytes):
+    def _invoke_stream(self, model_id, body_bytes, scope=None):
         """InvokeModelWithResponseStream, accumulated to the same normalized
         record. The body is identical to the non-streamed call (Bedrock
         selects streaming by endpoint, not by a body field), so hashed ==
@@ -314,14 +446,16 @@ class BedrockPlane:
             ReadTimeoutError,
         )
 
+        scope = scope or _BedrockProjectScope(None)
         start = time.monotonic()
         try:
-            resp = self.client.invoke_model_with_response_stream(
-                modelId=model_id,
-                body=body_bytes,
-                contentType="application/json",
-                accept="application/json",
-            )
+            with scope:
+                resp = self.client.invoke_model_with_response_stream(
+                    modelId=model_id,
+                    body=body_bytes,
+                    contentType="application/json",
+                    accept="application/json",
+                )
             message = {}
             usage = {}
             text_parts = []
@@ -358,13 +492,16 @@ class BedrockPlane:
             record["delivered_streaming"] = True
             return record
         except ClientError as err:
-            return self._client_error_record(err, body_bytes)
+            return self._client_error_record(err, body_bytes, scope)
         except (
             EndpointConnectionError,
             ReadTimeoutError,
             ConnectionClosedError,
         ) as err:
-            return _error_record(type(err).__name__, str(err), None, None, body_bytes)
+            return _error_record(
+                type(err).__name__, scope.redact(str(err)), None, None,
+                body_bytes,
+            )
 
 
 def normalize_local_message(payload_dict, latency_ms, wire_bytes):

@@ -41,7 +41,6 @@ from harness.config import (
     CACHE_AB,
     CACHE_INSTANCE,
     CACHE_TIMING,
-    CANARY,
     CHURN_AB,
     EFFORT_SWEEP,
     GPT_OSS_120B,
@@ -68,6 +67,10 @@ from harness.config import (
     STUDY4_REPEATS_FULL,
     STUDY4_RETRY_MAX_ATTEMPTS,
     WINDOWS,
+    canary_bedrock_project_env,
+    canary_cells,
+    canary_model_cfg,
+    canary_plane_model_id,
     cell_key,
     cell_key2,
     cell_key3,
@@ -233,6 +236,101 @@ def _study2_payload(model_cfg, plane, model_id, prompt, thinking, extra=None):
         model_cfg, model_id, prompt, thinking, extra=extra
     )
     return payload, sha256_hex(canonical_bytes(payload))
+
+
+def canary_cell_items(cell, n):
+    """`n` canary items for one cell from harness.config.canary_cells().
+
+    Every canary model, study or canary-only, goes through the study-2
+    payload path, so a canary-only model's request is built exactly like a
+    study model's with the same arm and effort; only the model id differs.
+    The daily canary and the baseline run (harness.canary_baseline_run)
+    both build from here, which is what makes a baseline run's cells, cell
+    ids and request bytes identical to the daily probe's."""
+    mcfg = canary_model_cfg(cell["model"])
+    model_id = canary_plane_model_id(cell["plane"], cell["model"])
+    payload, sha = _study2_payload(
+        mcfg, cell["plane"], model_id,
+        TASKS[cell["task"]]["prompt"], cell["thinking"],
+    )
+    cid = cell_key2(cell)
+    items = [
+        _item2(cid, dict(cell), cell["plane"], payload, sha, model_id, r)
+        for r in range(n)
+    ]
+    # A model invoked on Bedrock inside a project: its Bedrock items name
+    # the environment variable holding the project id. The payload and its
+    # hash above do not depend on it; the plane adds a header, not a field.
+    project_env = canary_bedrock_project_env(cell["model"])
+    if project_env and cell["plane"] == "bedrock":
+        for item in items:
+            item["bedrock_project_env"] = project_env
+    return items
+
+
+# worker_seed() stream for the canary-only block's shuffle. Workers use
+# streams 0..concurrency-1 and apply_model_blocks uses 999.
+CANARY_ONLY_SHUFFLE_STREAM = 998
+
+
+def order_canary_schedule(schedule, seed):
+    """Seeded canary order that never moves a study-model call.
+
+    The study-model items are shuffled alone with Random(seed): the same
+    list and the same permutation as every canary run made before
+    canary-only models existed (one schedule_sha256 in every manifest from
+    2026-07-30 on). The canary-only items follow as their own seeded block.
+    Adding, narrowing or removing a canary-only model therefore changes
+    nothing about the order in which the study-model cells are probed."""
+    study = [it for it in schedule if it["meta"]["model"] in MODELS]
+    extra = [it for it in schedule if it["meta"]["model"] not in MODELS]
+    random.Random(seed).shuffle(study)
+    random.Random(
+        worker_seed(seed, CANARY_ONLY_SHUFFLE_STREAM)
+    ).shuffle(extra)
+    return study + extra
+
+
+def missing_plane_credentials(planes_present, environ=None):
+    """Run-scoped credentials a schedule needs and the process environment
+    lacks, as printable names. Presence only: a value is never read out or
+    printed. Bedrock (and the SigV4 signing on p_aws) use the default AWS
+    credential chain, which is not checked here."""
+    environ = os.environ if environ is None else environ
+    missing = []
+    if "p_aws" in planes_present and not environ.get(
+        "ANTHROPIC_AWS_WORKSPACE_ID"
+    ):
+        missing.append("ANTHROPIC_AWS_WORKSPACE_ID (Claude Platform on AWS)")
+    if "anthropic_api" in planes_present and not environ.get(
+        "ANTHROPIC_API_KEY"
+    ):
+        missing.append("ANTHROPIC_API_KEY (first-party plane, run-scoped)")
+    return missing
+
+
+def bedrock_project_envs(schedule):
+    """{environment variable name: sorted model ids} for the items of a
+    schedule that are invoked with a Bedrock project header. Names only."""
+    needed = {}
+    for item in schedule:
+        name = item.get("bedrock_project_env")
+        if name:
+            needed.setdefault(name, set()).add(item["model_id"])
+    return {name: sorted(ids) for name, ids in sorted(needed.items())}
+
+
+def missing_bedrock_project_envs(schedule, environ=None):
+    """Bedrock project variables a schedule needs and the process
+    environment lacks (unset, empty or blank), as printable names. Presence
+    only, like missing_plane_credentials. The Bedrock plane refuses each
+    such call on its own; this lets a run stop before its first call."""
+    environ = os.environ if environ is None else environ
+    return [
+        f"{name} (Bedrock project id for {', '.join(ids)})"
+        for name, ids in bedrock_project_envs(schedule).items()
+        if not (environ.get(name) or "").strip()
+    ]
 
 
 def _study3_item(cell, cid, repeat, cfg=None):
@@ -475,33 +573,10 @@ def build_schedule(mode, box=None, repeats=None):
                             _item2(cid, dict(meta), plane, payload, sha, model_id, r)
                         )
     elif mode == "canary":
-        for model_key in CANARY["models"]:
-            mcfg = MODELS[model_key]
-            arm = "adaptive" if mcfg["family"] == "claude-5" else "none"
-            for task_key, n in (
-                ("structured_json", CANARY["n_sj"]),
-                ("extraction", CANARY["n_extraction"]),
-                ("classification", CANARY["n_classification"]),
-            ):
-                for plane in PLANES:
-                    model_id = plane_model_id(plane, model_key)
-                    payload, sha = _study2_payload(
-                        mcfg, plane, model_id,
-                        TASKS[task_key]["prompt"], arm,
-                    )
-                    cell = {
-                        "model": model_key,
-                        "task": task_key,
-                        "plane": plane,
-                        "thinking": arm,
-                        "canary": True,
-                    }
-                    cid = cell_key2(cell)
-                    for r in range(n):
-                        items.append(
-                            _item2(cid, dict(cell), plane, payload, sha,
-                                   model_id, r)
-                        )
+        # Study models and canary-only models alike: the cells, arms and
+        # per-model planes come from harness.config.canary_cells().
+        for cell, n in canary_cells():
+            items.extend(canary_cell_items(cell, n))
     elif mode in ("study3-pilot", "study3-full"):
         if box is None:
             raise ValueError("study3 modes require a box (metal/cuda)")
@@ -1113,8 +1188,11 @@ class Engine:
             sent_at = utc_now_iso()
             streaming = item.get("delivery") == "streaming"
             if item["plane"] == "bedrock":
+                bedrock_kwargs = {"stream": streaming}
+                if item.get("bedrock_project_env"):
+                    bedrock_kwargs["project_env"] = item["bedrock_project_env"]
                 result = plane.invoke(
-                    item["model_id"], item["payload"], stream=streaming
+                    item["model_id"], item["payload"], **bedrock_kwargs
                 )
             else:
                 result = plane.invoke(item["payload"], stream=streaming)
@@ -1269,7 +1347,10 @@ def main():
     schedule = build_schedule(args.mode, box=args.box, repeats=args.repeats)
     fixed = args.mode in FIXED_SCHEDULE_MODES
     rng = random.Random(args.seed)
-    if not fixed:
+    if args.mode == "canary":
+        # Study-model block in its historical order, canary-only block after.
+        schedule = order_canary_schedule(schedule, args.seed)
+    elif not fixed:
         rng.shuffle(schedule)
 
     settings4 = study4_run_settings(args.mode)
@@ -1328,6 +1409,18 @@ def main():
     if args.mode in STUDY2_MODES:
         manifest["schema"] = 2
         manifest["planes"] = sorted({it["plane"] for it in schedule})
+        if args.mode == "canary":
+            # Continuity with the series: the study-model block's digest is
+            # the schedule_sha256 of every canary manifest written before
+            # canary-only models existed.
+            manifest["schedule_blocking"] = "study-models-then-canary-only"
+            manifest["study_block_schedule_sha256"] = schedule_digest(
+                [it for it in schedule if it["meta"]["model"] in MODELS]
+            )
+        project_envs = bedrock_project_envs(schedule)
+        if project_envs:
+            # Variable NAMES only; the project id is never recorded.
+            manifest["bedrock_project_env"] = project_envs
     elif args.mode in STUDY3_MODES:
         manifest["schema"] = 3
         manifest["planes"] = ["local"]
@@ -1357,22 +1450,22 @@ def main():
         print(f"DRY RUN: {len(schedule)} calls across {len(cells)} cells")
         print(f"schedule sha256: {manifest['schedule_sha256']}")
         print(f"manifest written: {manifest_path}")
+        for name, ids in manifest.get("bedrock_project_env", {}).items():
+            print(
+                f"a live run needs {name} in its environment (Bedrock "
+                f"project id for {', '.join(ids)}; the value is never "
+                f"printed or recorded)"
+            )
         return 0
 
     if args.mode in STUDY2_MODES:
-        planes_present = {it["plane"] for it in schedule}
-        missing = []
-        if "p_aws" in planes_present and not os.environ.get(
-            "ANTHROPIC_AWS_WORKSPACE_ID"
-        ):
-            missing.append("ANTHROPIC_AWS_WORKSPACE_ID (Claude Platform on AWS)")
-        if "anthropic_api" in planes_present and not os.environ.get(
-            "ANTHROPIC_API_KEY"
-        ):
-            missing.append("ANTHROPIC_API_KEY (first-party plane, run-scoped)")
-        if missing:
+        missing = missing_plane_credentials({it["plane"] for it in schedule})
+        missing_projects = missing_bedrock_project_envs(schedule)
+        if missing or missing_projects:
             for name in missing:
                 print(f"MISSING CREDENTIAL: {name}", flush=True)
+            for name in missing_projects:
+                print(f"MISSING SETTING: {name}", flush=True)
             return 3
 
     if args.mode in STUDY4_MODES:

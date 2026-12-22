@@ -8,8 +8,8 @@
 #
 # Secrets: none in this file. The first-party key is pulled run-scoped
 # from the macOS Keychain; ANTHROPIC_AWS_WORKSPACE_ID, SLACK_BOT_TOKEN,
-# and SLACK_CHANNEL arrive via the launchd plist's EnvironmentVariables
-# (com.isimplifyme.determinism-canary).
+# SLACK_CHANNEL, and CANARY_BEDROCK_PROJECT_OPUS_5_6 arrive via the launchd
+# plist's EnvironmentVariables (com.isimplifyme.determinism-canary).
 set -u
 REPO="$HOME/determinism-harness"
 STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -68,6 +68,23 @@ fi
 if [ -z "${ANTHROPIC_AWS_WORKSPACE_ID:-}" ]; then
   echo "[canary $STAMP] FATAL: ANTHROPIC_AWS_WORKSPACE_ID not set (plist env)"
   post_slack ":rotating_light:" "FATAL — workspace id unset; canary did not run"
+  exit 3
+fi
+# Bedrock project id for Opus 5.6 (bedrock_project_env in harness/config.py):
+# the runner sends it as a signed header and never prints or records it.
+# Sourced like the Slack token: environment first, then the plist. Only a
+# successful read counts: on a missing plist PlistBuddy exits 1 but writes a
+# "File Doesn't Exist" notice to stdout, which must not become the id.
+if [ -z "${CANARY_BEDROCK_PROJECT_OPUS_5_6:-}" ]; then
+  CANARY_BEDROCK_PROJECT_OPUS_5_6=$(/usr/libexec/PlistBuddy -c \
+    "Print :EnvironmentVariables:CANARY_BEDROCK_PROJECT_OPUS_5_6" \
+    "$HOME/Library/LaunchAgents/com.isimplifyme.determinism-canary.plist" 2>/dev/null) \
+    || CANARY_BEDROCK_PROJECT_OPUS_5_6=""
+fi
+export CANARY_BEDROCK_PROJECT_OPUS_5_6
+if [ -z "${CANARY_BEDROCK_PROJECT_OPUS_5_6:-}" ]; then
+  echo "[canary $STAMP] FATAL: CANARY_BEDROCK_PROJECT_OPUS_5_6 not set (plist env)"
+  post_slack ":rotating_light:" "FATAL — Bedrock project id unset; canary did not run"
   exit 3
 fi
 

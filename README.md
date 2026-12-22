@@ -65,6 +65,32 @@ python3 -m harness.smoke                             # ~10 live calls, writes ev
 | Positive control | Haiku 4.5 @ temperature 0.7 (the 5-family rejects sampling — cross-model control, disclosed) |
 | Negative control | one request SHA-256 per cell; the hashed bytes are the sent bytes |
 
+## Daily canary
+
+Since 2026-07-30 a scheduled probe (`scripts/canary_daily.sh`, runner mode
+`canary`) re-runs a fixed slice of the frozen task ladder every day against
+three serving doors (Amazon Bedrock, Claude Platform on AWS, the first-party
+API) and compares the answers with `canary/baselines.json`. Each day's verdict
+is committed under `canary/log/`. It is an operational drift check, not a
+pre-registered study, and its records join no confirmatory dataset.
+
+**2026-12-22: Claude Opus 5.6 added as a canary-only model.** The production
+default moved to Opus 5.6, so the canary now probes it as well: three tasks on
+each door, 48 calls, 192 a day in total. The model is listed in
+`CANARY_ONLY_MODELS` (`harness/config.py`), outside the study model table. The
+study grids, schedules and pre-registered quantities are unchanged, and the
+144 existing calls keep their requests and their order
+(`tests/test_study_grids_frozen.py`). No study measured this model, so its
+baseline is not study data: it comes from a dedicated baseline run of the same
+cells (`harness/canary_baseline_run.py`), merged into `canary/baselines.json`
+by `harness/canary_baselines.py --merge-model`, which leaves every existing
+entry byte-identical. On Bedrock the model is invoked inside a Bedrock
+project; the project id is read from an environment variable and is stored
+neither in this repository nor in any record.
+
+> **PLACEHOLDER, to be filled in after the baseline run:** baseline run file
+> `runs/canary-baseline-opus-5-6-<stamp>.jsonl`, n = `<N>` calls per cell.
+
 ## Provenance
 
 Built by iSimplifyMe. Companion artifacts: the published reference library at

@@ -33,7 +33,13 @@ def _sha(text):
 
 class TestCanarySchedule(unittest.TestCase):
     def test_counts_and_cell_key_parity_with_study2(self):
-        items = build_schedule("canary", )
+        # The study-model part of the canary: 3 models x 3 planes. The
+        # canary-only models added on 2026-12-22 probe cells of their own
+        # on top of these (tests/test_canary_only_models.py).
+        items = [
+            it for it in build_schedule("canary", )
+            if it["meta"]["model"] in MODELS
+        ]
         per_pair = (
             CANARY["n_sj"] + CANARY["n_extraction"] + CANARY["n_classification"]
         )
@@ -52,6 +58,8 @@ class TestCanarySchedule(unittest.TestCase):
         items = build_schedule("canary")
         for it in items:
             model = it["meta"]["model"]
+            if model not in MODELS:
+                continue  # canary-only: tests/test_canary_only_models.py
             expected = "adaptive" if MODELS[model]["family"] == "claude-5" else "none"
             self.assertEqual(it["meta"]["thinking"], expected)
 

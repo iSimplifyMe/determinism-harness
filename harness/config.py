@@ -162,11 +162,165 @@ WINDOWS = {
 # the committed study-2 confirmatory records. Deterministic-config cells
 # only; no open generation (no golden exists); no sampling.
 CANARY = {
-    "models": ("opus-5", "sonnet-5", "haiku-4-5"),
+    "models": ("opus-5", "sonnet-5", "haiku-4-5", "opus-5-6"),
     "n_sj": 10,
     "n_extraction": 3,
     "n_classification": 3,
 }
+
+# Daily probe size per task: (task key, CANARY key holding its n).
+CANARY_TASK_COUNTS = (
+    ("structured_json", "n_sj"),
+    ("extraction", "n_extraction"),
+    ("classification", "n_classification"),
+)
+
+# --- Canary-only models (added 2026-12-22) ---------------------------------
+# Models the daily canary probes that belong to NO pre-registered study. They
+# live outside MODELS and MESSAGES_MODEL_IDS on purpose: those two tables
+# feed grid_cells(), grid_cells_study2() and every study schedule, whose
+# shapes are frozen quantities (40 and 60 cells). Same pattern as
+# GPT_OSS_120B / local_model_cfg() below. The canary reaches both kinds of
+# model through canary_model_cfg() and canary_plane_model_id(); no study
+# mode reads these tables.
+#
+# opus-5-6 (Claude Opus 5.6) joined the canary because the production
+# default moved to it. Its request facts come from the vendor documentation
+# read on 2026-12-22, not from a live call by this harness: thinking cannot
+# be turned off (thinking {"type": "disabled"} is a 400), so the model has
+# ONE arm, adaptive; sampling parameters are rejected; effort rides in
+# output_config.effort and is pinned to "medium" like the other 5-family
+# canary cells; max_tokens as opus-5. Bedrock serves it through
+# bedrock-runtime InvokeModel behind the `us.` inference profile ONLY (the
+# study-2 pin; no `global.` entry exists for it here, so the canary cannot
+# send one); the Messages planes take the bare id.
+#
+# Optional settings, for canary-only models only:
+# `planes`              the subset of PLANES the canary probes for the
+#                       model, for a model one door does not serve. Absent
+#                       means all of PLANES.
+# `bedrock_project_env` the NAME of the environment variable that holds a
+#                       Bedrock project id. A model with this setting is
+#                       invoked on Bedrock inside that project: the Bedrock
+#                       plane sends the id as a signed header on this
+#                       model's InvokeModel calls and on no other model's
+#                       (opus-5-6 reaches this harness through a project).
+#                       The id itself is deployment state: it lives in the
+#                       run's environment, never in this repository or in a
+#                       record. Unset or empty means the call is not sent.
+CANARY_ONLY_MODELS = {
+    "opus-5-6": {
+        "profiles": {"us": "us.anthropic.claude-opus-5-6"},
+        "family": "claude-5",
+        "thinking_arms": ("adaptive",),
+        "effort": "medium",
+        "max_tokens": 16000,
+        "supports_sampling": False,
+        "dated_id": False,
+        "bedrock_project_env": "CANARY_BEDROCK_PROJECT_OPUS_5_6",
+    },
+}
+
+CANARY_ONLY_MESSAGES_MODEL_IDS = {
+    "opus-5-6": "claude-opus-5-6",
+}
+
+
+def canary_model_cfg(model_key):
+    """Config for a canary model: a study model (MODELS) or a canary-only
+    one. The single lookup the canary uses for both kinds of model."""
+    if model_key in MODELS:
+        return MODELS[model_key]
+    if model_key in CANARY_ONLY_MODELS:
+        return CANARY_ONLY_MODELS[model_key]
+    raise KeyError(f"unknown canary model: {model_key}")
+
+
+def canary_planes(model_key):
+    """Planes the canary probes for a model, in PLANES order. A study model
+    always gets all of PLANES; a canary-only model may narrow them with an
+    optional `planes` entry."""
+    if model_key in MODELS:
+        return PLANES
+    wanted = canary_model_cfg(model_key).get("planes")
+    if wanted is None:
+        return PLANES
+    unknown = sorted(set(wanted) - set(PLANES))
+    if unknown or not wanted:
+        raise ValueError(
+            f"canary planes for {model_key} must be a non-empty subset of "
+            f"{PLANES} (got {tuple(wanted)})"
+        )
+    return tuple(plane for plane in PLANES if plane in wanted)
+
+
+def canary_plane_model_id(plane, model_key):
+    """Model ID the canary sends for a (plane, model) pair. Study models
+    resolve through plane_model_id() unchanged; canary-only models through
+    their own tables (Bedrock: `us.` profile; Messages planes: bare id)."""
+    if model_key in MODELS:
+        return plane_model_id(plane, model_key)
+    cfg = canary_model_cfg(model_key)
+    if plane == "bedrock":
+        return cfg["profiles"]["us"]
+    if plane in ("p_aws", "anthropic_api"):
+        return CANARY_ONLY_MESSAGES_MODEL_IDS[model_key]
+    raise ValueError(f"unknown plane: {plane}")
+
+
+def canary_bedrock_project_env(model_key):
+    """Name of the environment variable holding the Bedrock project id a
+    canary model must be invoked with on Bedrock, or None. Study models
+    never have one."""
+    if model_key in MODELS:
+        return None
+    return canary_model_cfg(model_key).get("bedrock_project_env")
+
+
+def canary_bedrock_project_envs():
+    """{model key: environment variable name} for every canary model that
+    is probed on Bedrock and needs a project header there. Names only."""
+    needed = {}
+    for key in CANARY["models"]:
+        name = canary_bedrock_project_env(key)
+        if name and "bedrock" in canary_planes(key):
+            needed[key] = name
+    return needed
+
+
+def canary_thinking_arm(model_key):
+    """The one thinking arm the canary probes per model: adaptive on the
+    Claude 5 family, none (field omitted) elsewhere. An arm the model does
+    not list is refused, so a model that cannot turn thinking off can never
+    be scheduled with a disabled-thinking request."""
+    cfg = canary_model_cfg(model_key)
+    arm = "adaptive" if cfg["family"] == "claude-5" else "none"
+    if arm not in cfg["thinking_arms"]:
+        raise ValueError(
+            f"canary arm {arm!r} is not a thinking arm of {model_key} "
+            f'{cfg["thinking_arms"]}'
+        )
+    return arm
+
+
+def canary_cells(model_key=None):
+    """Yield (cell, daily_n) for the canary: per model, three tasks x the
+    model's planes. `model_key` narrows to one canary model (baseline
+    runs). Cell ids come from cell_key2, so study-model cells carry exact
+    study-2 keys and baselines look up directly."""
+    models = CANARY["models"] if model_key is None else (model_key,)
+    for key in models:
+        arm = canary_thinking_arm(key)
+        for task_key, n_key in CANARY_TASK_COUNTS:
+            for plane in canary_planes(key):
+                cell = {
+                    "model": key,
+                    "task": task_key,
+                    "plane": plane,
+                    "thinking": arm,
+                    "canary": True,
+                }
+                yield cell, CANARY[n_key]
 
 
 def grid_cells():
