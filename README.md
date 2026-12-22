@@ -88,8 +88,13 @@ entry byte-identical. On Bedrock the model is invoked inside a Bedrock
 project; the project id is read from an environment variable and is stored
 neither in this repository nor in any record.
 
-> **PLACEHOLDER, to be filled in after the baseline run:** baseline run file
-> `runs/canary-baseline-opus-5-6-<stamp>.jsonl`, n = `<N>` calls per cell.
+Baseline run: `runs/canary-baseline-opus-5-6-20261222T174025Z.jsonl`,
+2026-12-22 17:40 to 17:47 UTC, n = 100 calls per cell (9 cells, 900 calls).
+In that run all 900 calls ended `end_turn`, and each task returned one
+byte-identical output on every call and on all three doors, with no fenced
+JSON and no refusal. It is one window on one day: unlike the study-model
+baselines, which pool a low and a peak window, it says nothing about other
+times of day.
 
 ## Provenance
 

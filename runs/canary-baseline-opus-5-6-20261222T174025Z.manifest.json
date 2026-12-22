@@ -1,0 +1,79 @@
+{
+  "aws_account": "024033896674",
+  "baseline_model": "opus-5-6",
+  "bedrock_project_env": {
+    "CANARY_BEDROCK_PROJECT_OPUS_5_6": [
+      "us.anthropic.claude-opus-5-6"
+    ]
+  },
+  "caller_arn": "arn:aws:iam::024033896674:user/joe@isimplifyme.com",
+  "cells": [
+    "opus-5-6|classification|anthropic_api|adaptive",
+    "opus-5-6|classification|bedrock|adaptive",
+    "opus-5-6|classification|p_aws|adaptive",
+    "opus-5-6|extraction|anthropic_api|adaptive",
+    "opus-5-6|extraction|bedrock|adaptive",
+    "opus-5-6|extraction|p_aws|adaptive",
+    "opus-5-6|structured_json|anthropic_api|adaptive",
+    "opus-5-6|structured_json|bedrock|adaptive",
+    "opus-5-6|structured_json|p_aws|adaptive"
+  ],
+  "concurrency": 4,
+  "created_utc": "2026-12-22T17:40:25.340263+00:00",
+  "dry_run": false,
+  "git_head": "8608f6d4491c198dd434f7fa28e5c2b106975ea3",
+  "mode": "canary-baseline",
+  "n_cells": 9,
+  "n_items": 900,
+  "planes": [
+    "anthropic_api",
+    "bedrock",
+    "p_aws"
+  ],
+  "region": "us-east-1",
+  "repeats_per_cell": 100,
+  "request_sha_by_cell": [
+    [
+      "opus-5-6|classification|anthropic_api|adaptive",
+      "e2ca5682f3fef36eafc991e3acb9bb8ea44187b1110a40a4674be8b449637e1e"
+    ],
+    [
+      "opus-5-6|classification|bedrock|adaptive",
+      "596726a1eedbd98e5ac232bbb5ef9fa9ccea8035c8c5cf1963b03f932a329f01"
+    ],
+    [
+      "opus-5-6|classification|p_aws|adaptive",
+      "e2ca5682f3fef36eafc991e3acb9bb8ea44187b1110a40a4674be8b449637e1e"
+    ],
+    [
+      "opus-5-6|extraction|anthropic_api|adaptive",
+      "12d0d0b5b6ac90ecac3346832a469c79d7251e6ec1b1e5af7f74af7d755c6984"
+    ],
+    [
+      "opus-5-6|extraction|bedrock|adaptive",
+      "262e24ef61057aac43c98b25d774183976ed1bde4e1b31f2496c11f2a7e6e064"
+    ],
+    [
+      "opus-5-6|extraction|p_aws|adaptive",
+      "12d0d0b5b6ac90ecac3346832a469c79d7251e6ec1b1e5af7f74af7d755c6984"
+    ],
+    [
+      "opus-5-6|structured_json|anthropic_api|adaptive",
+      "99ac62c7a19b84af17b31f8ceecdc17229701d5896e7b6f9e6a1bd60daa57eb2"
+    ],
+    [
+      "opus-5-6|structured_json|bedrock|adaptive",
+      "e3432c2841e9a98c62006d6b338693bae3d9a9bff06a55c36116b9d1cac17ac8"
+    ],
+    [
+      "opus-5-6|structured_json|p_aws|adaptive",
+      "99ac62c7a19b84af17b31f8ceecdc17229701d5896e7b6f9e6a1bd60daa57eb2"
+    ]
+  ],
+  "run_name": "canary-baseline-opus-5-6-20261222T174025Z",
+  "schedule_sha256": "1d64a101356990b4e0b780ba7c080aa901054225dc364c906cc443a5d5bc07c4",
+  "schema": 2,
+  "seed": 20260727,
+  "window": "control",
+  "window_definition": "any, recorded in the manifest"
+}

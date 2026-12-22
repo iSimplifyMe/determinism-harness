@@ -95,6 +95,90 @@
       ],
       "task": "structured_json"
     },
+    "opus-5-6|classification|anthropic_api|adaptive": {
+      "flip_rate": 0.0,
+      "golden_label": "BILLING",
+      "label_counts": {
+        "BILLING": 100
+      },
+      "latency_ms_p50": 603.5,
+      "n": 100,
+      "task": "classification"
+    },
+    "opus-5-6|classification|bedrock|adaptive": {
+      "flip_rate": 0.0,
+      "golden_label": "BILLING",
+      "label_counts": {
+        "BILLING": 100
+      },
+      "latency_ms_p50": 1098.5,
+      "n": 100,
+      "task": "classification"
+    },
+    "opus-5-6|classification|p_aws|adaptive": {
+      "flip_rate": 0.0,
+      "golden_label": "BILLING",
+      "label_counts": {
+        "BILLING": 100
+      },
+      "latency_ms_p50": 1242.5,
+      "n": 100,
+      "task": "classification"
+    },
+    "opus-5-6|extraction|anthropic_api|adaptive": {
+      "latency_ms_p50": 636.5,
+      "n": 100,
+      "task": "extraction"
+    },
+    "opus-5-6|extraction|bedrock|adaptive": {
+      "latency_ms_p50": 1253.0,
+      "n": 100,
+      "task": "extraction"
+    },
+    "opus-5-6|extraction|p_aws|adaptive": {
+      "latency_ms_p50": 1572.0,
+      "n": 100,
+      "task": "extraction"
+    },
+    "opus-5-6|structured_json|anthropic_api|adaptive": {
+      "byte_sha_corpus": [
+        "0702bc6f19610a19f94a8cf10afb0bf0a698270fe301c36ccfc20ea9b0fdf96b"
+      ],
+      "fence_rate": 0.0,
+      "latency_ms_p50": 962.5,
+      "n": 100,
+      "parse_fail_count": 0,
+      "sj_semantic_goldens": [
+        "{\"in_stock\":true,\"name\":\"Corvid CS-220 badge printer\",\"quantity_on_hand\":17,\"reorder_threshold\":6,\"sku\":\"CS220-BDG-K\",\"unit_price_usd\":349.5}"
+      ],
+      "task": "structured_json"
+    },
+    "opus-5-6|structured_json|bedrock|adaptive": {
+      "byte_sha_corpus": [
+        "0702bc6f19610a19f94a8cf10afb0bf0a698270fe301c36ccfc20ea9b0fdf96b"
+      ],
+      "fence_rate": 0.0,
+      "latency_ms_p50": 1578.5,
+      "n": 100,
+      "parse_fail_count": 0,
+      "sj_semantic_goldens": [
+        "{\"in_stock\":true,\"name\":\"Corvid CS-220 badge printer\",\"quantity_on_hand\":17,\"reorder_threshold\":6,\"sku\":\"CS220-BDG-K\",\"unit_price_usd\":349.5}"
+      ],
+      "task": "structured_json"
+    },
+    "opus-5-6|structured_json|p_aws|adaptive": {
+      "byte_sha_corpus": [
+        "0702bc6f19610a19f94a8cf10afb0bf0a698270fe301c36ccfc20ea9b0fdf96b"
+      ],
+      "fence_rate": 0.0,
+      "latency_ms_p50": 1757.5,
+      "n": 100,
+      "parse_fail_count": 0,
+      "sj_semantic_goldens": [
+        "{\"in_stock\":true,\"name\":\"Corvid CS-220 badge printer\",\"quantity_on_hand\":17,\"reorder_threshold\":6,\"sku\":\"CS220-BDG-K\",\"unit_price_usd\":349.5}"
+      ],
+      "task": "structured_json"
+    },
     "opus-5|classification|anthropic_api|adaptive": {
       "flip_rate": 0.0050000000000000044,
       "golden_label": "BILLING",
@@ -279,10 +363,12 @@
   "extraction_golden": "PO-83614-QN",
   "generated_from": [
     "runs/low-study2-full-20260729T070501Z.jsonl",
-    "runs/peak-study2-full-20260729T150537Z.jsonl"
+    "runs/peak-study2-full-20260729T150537Z.jsonl",
+    "runs/canary-baseline-opus-5-6-20261222T174025Z.jsonl"
   ],
   "generated_utc": "2026-07-30T22:57:41.969674+00:00",
   "notes": {
+    "canary_only_opus-5-6_20261222T174800Z": "Canary-only model opus-5-6 (in no study grid): 9 cells and its response_models entry merged 2026-12-22T17:48:00.056553+00:00 from runs/canary-baseline-opus-5-6-20261222T174025Z.jsonl. Eligible n per cell 100-100 (900 of 900 records; excluded: none). Pre-existing cells, extraction_golden, generated_utc and the other response_models entries are unchanged; generated_utc still dates the study-2 build.",
     "response_models_haiku_bedrock_20260831": "Bedrock switched its response model-id serialization from the bare dated id to 'anthropic.claude-haiku-4-5-20251001-v1:0' on ~2026-08-29 (canary RED 8/29-8/31, door-localized: 1P and P-AWS still return the bare form; all behavior cells clean). Both forms allowed; the dated version token is the anchor - a new snapshot date still trips RED."
   },
   "response_models": {
@@ -292,6 +378,9 @@
     ],
     "opus-5": [
       "claude-opus-5"
+    ],
+    "opus-5-6": [
+      "claude-opus-5-6"
     ],
     "sonnet-5": [
       "claude-sonnet-5"
