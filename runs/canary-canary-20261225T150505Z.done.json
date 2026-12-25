@@ -1,0 +1,10 @@
+{
+  "complete": true,
+  "done": 192,
+  "expected": 192,
+  "failures": 0,
+  "fatal_worker_errors": [],
+  "finished_utc": "2026-12-25T15:06:39.454799+00:00",
+  "retries": 0,
+  "run_name": "canary-canary-20261225T150505Z"
+}
